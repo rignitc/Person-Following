@@ -5,8 +5,8 @@ Picamera2 on the Pi later). Same control logic as aruco_follow_cam.py, but the
 detection and pose come from the real AprilTag detector (pupil-apriltags).
 
 You need:
-  - camera_calib.npz from calibrate_camera.py (same resolution + focus as here)
-  - the tag size: --size is the side of the OUTER BLACK square, in meters
+- camera_calib.npz from calibrate_camera.py (same resolution + focus as here)
+- the tag size: --size is the side of the OUTER BLACK square, in meters
 
 Setup:
     pip install pupil-apriltags opencv-python numpy
@@ -26,6 +26,19 @@ import time
 import cv2
 import numpy as np
 from pupil_apriltags import Detector
+
+
+def rotate_frame(frame, degrees):
+    """Rotate a BGR frame clockwise by 0, 90, 180, or 270 degrees."""
+    if degrees == 0:
+        return frame
+    if degrees == 90:
+        return cv2.rotate(frame, cv2.ROTATE_90_CLOCKWISE)
+    if degrees == 180:
+        return cv2.rotate(frame, cv2.ROTATE_180)
+    if degrees == 270:
+        return cv2.rotate(frame, cv2.ROTATE_90_COUNTERCLOCKWISE)
+    raise ValueError(f"Unsupported rotation angle: {degrees}")
 
 
 def make_marker(marker_id, px=800):
@@ -73,11 +86,13 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--make-marker", type=int, metavar="ID")
     ap.add_argument("--family", default="tag36h11")
-    ap.add_argument("--id", type=int, default=0)
+    ap.add_argument("--id", type=int, default=1)
     ap.add_argument("--size", type=float, default=0.1,
                     help="side of the OUTER BLACK square (m)")
     ap.add_argument("--calib", default="camera_calib.npz")
-    ap.add_argument("--source", default="0", help="camera index, video file, or URL")
+    ap.add_argument("--source", default="2", help="camera index, video file, or URL")
+    ap.add_argument("--rotate", type=int, default=0, choices=[0, 90, 180, 270],
+                    help="clockwise rotation in degrees applied to incoming frames")
     ap.add_argument("--picamera2", action="store_true")
     ap.add_argument("--lens-position", type=float, default=0.5)
     ap.add_argument("--width", type=int, default=1280)
@@ -105,9 +120,14 @@ def main():
     calib = np.load(args.calib)
     K, dist = calib["K"], calib["dist"]
     cw, ch = (int(v) for v in calib["size"])
-    if (cw, ch) != (args.width, args.height):
-        print(f"WARNING: calibration was made at {cw}x{ch} but you are running "
-              f"{args.width}x{args.height}. Distances will be wrong.")
+
+    eff_w, eff_h = args.width, args.height
+    if args.rotate in (90, 270):
+        eff_w, eff_h = args.height, args.width
+
+    if (cw, ch) != (eff_w, eff_h):
+        print(f"WARNING: calibration was made at {cw}x{ch} but effective frame is "
+              f"{eff_w}x{eff_h}. Distances will be wrong.")
 
     # Optionally remove lens distortion so the detector's pinhole pose is valid
     maps = None
@@ -132,6 +152,7 @@ def main():
             ok, frame = read()
             if not ok:
                 break
+            frame = rotate_frame(frame, args.rotate)
             if maps is not None:
                 frame = cv2.remap(frame, maps[0], maps[1], cv2.INTER_LINEAR)
             gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
